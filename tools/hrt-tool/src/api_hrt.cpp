@@ -176,6 +176,7 @@ private:
         options.proxy = options_.proxy;
         options.client_cert_pem = options_.hrt_device_cert_pem;
         options.client_key_pem = options_.hrt_device_key_pem;
+        options.client_pq_key_pem = options_.hrt_device_pq_key_pem;
         options.expected_spki = options_.pinned_spki_sha256;
         options.timeout_s = options_.timeout_s;
         client_ = std::make_unique<HrtClient>(server_, options);

@@ -89,6 +89,7 @@ HttpOptions http_options_for(const ParsedArgs &parsed, const VaultData &data,
     http.trace_out = &err;
     http.hrt_device_cert_pem = data.device_cert_pem;
     http.hrt_device_key_pem = data.device_key_pem;
+    http.hrt_device_pq_key_pem = data.device_pq_key_pem;
     return http;
 }
 
@@ -622,21 +623,67 @@ int login_hrt(UnlockedVault &unlocked, const ParsedArgs &parsed,
         unlocked.session().data.device_key_pem.clear();
         unlocked.session().data.device_cert_pem.clear();
         unlocked.session().data.device_fingerprint.clear();
+        unlocked.session().data.device_pq_key_pem.clear();
+        unlocked.session().data.device_pq_public_key.clear();
+        unlocked.session().data.device_pq_fingerprint.clear();
     }
 
     const std::string device_name = pairing_device_label(parsed);
     HrtDeviceIdentity identity;
+    bool identity_changed = false;
     if (!unlocked.session().data.device_key_pem.empty() &&
         !unlocked.session().data.device_cert_pem.empty() &&
         !unlocked.session().data.device_fingerprint.empty()) {
         identity.private_key_pem = unlocked.session().data.device_key_pem;
         identity.certificate_pem = unlocked.session().data.device_cert_pem;
         identity.fingerprint = unlocked.session().data.device_fingerprint;
+        identity.pq.private_key_pem = unlocked.session().data.device_pq_key_pem;
+        identity.pq.public_key_base64 =
+            unlocked.session().data.device_pq_public_key;
+        identity.pq.fingerprint = unlocked.session().data.device_pq_fingerprint;
+        const bool has_pq = !identity.pq.private_key_pem.empty() ||
+                            !identity.pq.public_key_base64.empty() ||
+                            !identity.pq.fingerprint.empty();
+        const bool complete_pq = !identity.pq.private_key_pem.empty() &&
+                                 !identity.pq.public_key_base64.empty() &&
+                                 !identity.pq.fingerprint.empty();
+        if (has_pq && !complete_pq) {
+            throw ToolError(ExitCode::Vault, "DEVICE_PQ_IDENTITY",
+                            "the vault has an incomplete ML-DSA-65 device identity");
+        }
+        if (complete_pq) {
+            const std::string public_key =
+                base64_decode(identity.pq.public_key_base64);
+            if (public_key.size() != 1952 ||
+                sha256_hex(public_key) != identity.pq.fingerprint) {
+                throw ToolError(ExitCode::Vault, "DEVICE_PQ_IDENTITY",
+                                "the vault's ML-DSA-65 device identity is corrupt");
+            }
+        } else {
+            /* Upgrade an older P-256-only vault without changing the
+               certificate fingerprint the server already knows. */
+            identity.pq = generate_hrt_pq_identity();
+            unlocked.session().data.device_pq_key_pem =
+                identity.pq.private_key_pem;
+            unlocked.session().data.device_pq_public_key =
+                identity.pq.public_key_base64;
+            unlocked.session().data.device_pq_fingerprint =
+                identity.pq.fingerprint;
+            identity_changed = true;
+        }
     } else {
         identity = generate_hrt_device_identity(device_name);
         unlocked.session().data.device_key_pem = identity.private_key_pem;
         unlocked.session().data.device_cert_pem = identity.certificate_pem;
         unlocked.session().data.device_fingerprint = identity.fingerprint;
+        unlocked.session().data.device_pq_key_pem =
+            identity.pq.private_key_pem;
+        unlocked.session().data.device_pq_public_key =
+            identity.pq.public_key_base64;
+        unlocked.session().data.device_pq_fingerprint = identity.pq.fingerprint;
+        identity_changed = true;
+    }
+    if (identity_changed) {
         unlocked.session().data.updated_at = now_ms();
         const Paths paths = resolve_paths(parsed.options.config_dir);
         Vault::save(paths.vault_file, unlocked.session().data, unlocked.master());
@@ -660,8 +707,8 @@ int login_hrt(UnlockedVault &unlocked, const ParsedArgs &parsed,
                                        std::to_string(version.minor) + "." +
                                        std::to_string(version.patch);
     const HrtPairRequest request =
-        start_hrt_pairing(client, username, device_name, identity.certificate_pem,
-                          code, client_version);
+        start_hrt_pairing(client, username, device_name, identity, code,
+                          client_version);
 
     std::ostream &code_out = parsed.options.json ? err : out;
     code_out << "Verification code (128 hex):\n" << code << "\n";
@@ -724,13 +771,15 @@ int login_hrt(UnlockedVault &unlocked, const ParsedArgs &parsed,
                    {"transport", "hrt/1"},
                    {"device",
                     {{"fingerprint", identity.fingerprint},
-                     {"name", device_name}}}}
+                     {"name", device_name},
+                     {"pq_fingerprint", identity.pq.fingerprint}}}}
                    .dump(2)
             << "\n";
     } else {
         out << "logged in as " << result.username << " (" << result.user_id
             << ") via hrt/1\n";
         out << "device: " << device_name << " [" << identity.fingerprint << "]\n";
+        out << "device PQ identity: ml-dsa-65 [" << identity.pq.fingerprint << "]\n";
     }
     return 0;
 }
@@ -1486,6 +1535,9 @@ int command_config(const ParsedArgs &parsed, std::istream &in, std::ostream &out
                 unlocked.session().data.device_key_pem.clear();
                 unlocked.session().data.device_cert_pem.clear();
                 unlocked.session().data.device_fingerprint.clear();
+                unlocked.session().data.device_pq_key_pem.clear();
+                unlocked.session().data.device_pq_public_key.clear();
+                unlocked.session().data.device_pq_fingerprint.clear();
                 err << "warning: server changed; the saved session and device "
                        "identity were cleared\n";
             }

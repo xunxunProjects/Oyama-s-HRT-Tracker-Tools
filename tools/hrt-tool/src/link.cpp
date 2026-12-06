@@ -25,6 +25,9 @@ void copy_view_to_link(const VaultData &data, LinkData &link) {
     link.device_key_pem = data.device_key_pem;
     link.device_cert_pem = data.device_cert_pem;
     link.device_fingerprint = data.device_fingerprint;
+    link.device_pq_key_pem = data.device_pq_key_pem;
+    link.device_pq_public_key = data.device_pq_public_key;
+    link.device_pq_fingerprint = data.device_pq_fingerprint;
     link.last_login_failed_at = data.last_login_failed_at;
 }
 
@@ -40,6 +43,9 @@ void copy_link_to_view(const LinkData &link, VaultData &data) {
     data.device_key_pem = link.device_key_pem;
     data.device_cert_pem = link.device_cert_pem;
     data.device_fingerprint = link.device_fingerprint;
+    data.device_pq_key_pem = link.device_pq_key_pem;
+    data.device_pq_public_key = link.device_pq_public_key;
+    data.device_pq_fingerprint = link.device_pq_fingerprint;
     data.last_login_failed_at = link.last_login_failed_at;
 }
 
@@ -161,5 +167,6 @@ std::string link_summary(const std::string &name, const LinkData &link) {
     out << "username: " << (link.username.empty() ? "(not logged in)" : link.username) << "\n";
     out << "token: " << (link.token.empty() ? "empty" : "set") << "\n";
     out << "device key: " << (link.device_key_pem.empty() ? "absent" : "present") << "\n";
+    out << "device PQ key: " << (link.device_pq_key_pem.empty() ? "absent" : "present") << "\n";
     return out.str();
 }

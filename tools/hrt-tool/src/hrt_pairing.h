@@ -28,7 +28,7 @@ struct HrtPairResult {
    or a non-success response. */
 HrtPairRequest start_hrt_pairing(HrtClient &client, const std::string &username,
                                  const std::string &device_name,
-                                 const std::string &device_certificate_pem,
+                                 const HrtDeviceIdentity &identity,
                                  const std::string &code,
                                  const std::string &client_version);
 

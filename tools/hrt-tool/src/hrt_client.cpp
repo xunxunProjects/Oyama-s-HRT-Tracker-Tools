@@ -6,6 +6,7 @@
 #include "net_error.h"
 
 #include <openssl/asn1.h>
+#include <openssl/core_names.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -72,6 +73,52 @@ std::string bio_to_string(BIO *bio) {
         return {};
     }
     return std::string(data, static_cast<size_t>(length));
+}
+
+EVP_PKEY *read_private_key(const std::string &private_key_pem) {
+    if (private_key_pem.empty()) {
+        return nullptr;
+    }
+    BIO *key_bio =
+        BIO_new_mem_buf(private_key_pem.data(), static_cast<int>(private_key_pem.size()));
+    EVP_PKEY *key =
+        key_bio ? PEM_read_bio_PrivateKey(key_bio, nullptr, nullptr, nullptr) : nullptr;
+    BIO_free(key_bio);
+    return key;
+}
+
+std::string pq_raw_public_key(EVP_PKEY *key) {
+    size_t length = 0;
+    if (key == nullptr ||
+        EVP_PKEY_get_octet_string_param(key, OSSL_PKEY_PARAM_PUB_KEY, nullptr, 0,
+                                        &length) != 1 ||
+        length == 0) {
+        return {};
+    }
+    std::string raw(length, '\0');
+    if (EVP_PKEY_get_octet_string_param(
+            key, OSSL_PKEY_PARAM_PUB_KEY,
+            reinterpret_cast<unsigned char *>(&raw[0]), raw.size(), &length) != 1) {
+        return {};
+    }
+    raw.resize(length);
+    return raw;
+}
+
+bool lower_hex(const std::string &value, size_t length) {
+    return value.size() == length &&
+           std::all_of(value.begin(), value.end(), [](unsigned char c) {
+               return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+           });
+}
+
+std::string lowercase_ascii(std::string value) {
+    for (char &c : value) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return value;
 }
 
 std::string x509_name_string(X509_NAME *name) {
@@ -426,11 +473,7 @@ std::string hrt_request_signing_string(
 
 std::string hrt_sign_request(const std::string &private_key_pem,
                              const std::string &canonical) {
-    BIO *key_bio =
-        BIO_new_mem_buf(private_key_pem.data(), static_cast<int>(private_key_pem.size()));
-    EVP_PKEY *key =
-        key_bio ? PEM_read_bio_PrivateKey(key_bio, nullptr, nullptr, nullptr) : nullptr;
-    BIO_free(key_bio);
+    EVP_PKEY *key = read_private_key(private_key_pem);
     EVP_MD_CTX *context = EVP_MD_CTX_new();
     std::string signature;
     if (key != nullptr && context != nullptr &&
@@ -453,6 +496,108 @@ std::string hrt_sign_request(const std::string &private_key_pem,
                         "cannot sign the request with the device key");
     }
     return signature;
+}
+
+bool hrt_pq_available() {
+    EVP_PKEY_CTX *context =
+        EVP_PKEY_CTX_new_from_name(nullptr, "ML-DSA-65", nullptr);
+    const bool available =
+        context != nullptr && EVP_PKEY_keygen_init(context) == 1;
+    EVP_PKEY_CTX_free(context);
+    return available;
+}
+
+HrtPqIdentity generate_hrt_pq_identity() {
+    EVP_PKEY_CTX *context =
+        EVP_PKEY_CTX_new_from_name(nullptr, "ML-DSA-65", nullptr);
+    EVP_PKEY *key = nullptr;
+    if (context == nullptr || EVP_PKEY_keygen_init(context) != 1 ||
+        EVP_PKEY_keygen(context, &key) != 1 || key == nullptr) {
+        EVP_PKEY_CTX_free(context);
+        EVP_PKEY_free(key);
+        throw ToolError(ExitCode::Platform, "PQ_UNSUPPORTED",
+                        "OpenSSL 3.5+ with ML-DSA-65 is required for the "
+                        "post-quantum device identity");
+    }
+    EVP_PKEY_CTX_free(context);
+
+    const std::string raw_public_key = pq_raw_public_key(key);
+    BIO *key_bio = BIO_new(BIO_s_mem());
+    HrtPqIdentity identity;
+    if (key_bio != nullptr &&
+        PEM_write_bio_PrivateKey(key_bio, key, nullptr, nullptr, 0, nullptr,
+                                 nullptr) == 1) {
+        identity.private_key_pem = bio_to_string(key_bio);
+    }
+    BIO_free(key_bio);
+    EVP_PKEY_free(key);
+
+    if (raw_public_key.size() != 1952 || identity.private_key_pem.empty()) {
+        throw ToolError(ExitCode::Platform, "PQ_UNSUPPORTED",
+                        "cannot generate the ML-DSA-65 device identity");
+    }
+    identity.public_key_base64 = base64_encode(raw_public_key);
+    identity.fingerprint = sha256_hex(raw_public_key);
+    return identity;
+}
+
+std::string hrt_pq_sign(const std::string &private_key_pem,
+                        const std::string &message) {
+    EVP_PKEY *key = read_private_key(private_key_pem);
+    EVP_PKEY_CTX *context =
+        key != nullptr ? EVP_PKEY_CTX_new_from_pkey(nullptr, key, nullptr) : nullptr;
+    std::string signature;
+    if (context != nullptr &&
+        EVP_PKEY_sign_message_init(context, nullptr, nullptr) == 1) {
+        size_t length = 0;
+        if (EVP_PKEY_sign(context, nullptr, &length,
+                          reinterpret_cast<const unsigned char *>(message.data()),
+                          message.size()) == 1 &&
+            length > 0) {
+            std::string raw(length, '\0');
+            if (EVP_PKEY_sign(context,
+                              reinterpret_cast<unsigned char *>(&raw[0]), &length,
+                              reinterpret_cast<const unsigned char *>(message.data()),
+                              message.size()) == 1) {
+                raw.resize(length);
+                signature = base64_encode(raw);
+            }
+        }
+    }
+    EVP_PKEY_CTX_free(context);
+    EVP_PKEY_free(key);
+    if (signature.empty()) {
+        throw ToolError(ExitCode::Data, "PQ_SIGNATURE",
+                        "cannot sign with the ML-DSA-65 device key");
+    }
+    return signature;
+}
+
+std::string hrt_pairing_pq_signing_string(
+    const std::string &certificate_fingerprint,
+    const std::string &pq_public_key_base64, const std::string &username,
+    const std::string &code_hash) {
+    if (!lower_hex(certificate_fingerprint, 64) || !lower_hex(code_hash, 64)) {
+        throw ToolError(ExitCode::Usage, "PQ_INPUT",
+                        "the pairing PQ transcript has an invalid fingerprint");
+    }
+    const std::string public_key = base64_decode(pq_public_key_base64);
+    if (public_key.size() != 1952) {
+        throw ToolError(ExitCode::Usage, "PQ_INPUT",
+                        "the pairing PQ public key has the wrong size");
+    }
+    const std::string account = lowercase_ascii(trim_copy(username));
+    if (account.empty() || account.size() > 64 || has_control_character(account)) {
+        throw ToolError(ExitCode::Usage, "PQ_INPUT",
+                        "the pairing PQ transcript has an invalid username");
+    }
+    return "hrt-pair-pq-v1\n" + certificate_fingerprint + "\n" +
+           sha256_hex(public_key) + "\n" + account + "\n" +
+           lowercase_ascii(code_hash);
+}
+
+std::string hrt_request_pq_signing_string(const std::string &canonical) {
+    return "hrt-request-pq-v1\n" + canonical;
 }
 
 std::string generate_hrt_code() {
@@ -553,6 +698,7 @@ HrtDeviceIdentity generate_hrt_device_identity(const std::string &device_name) {
     if (identity.certificate_pem.empty() || identity.private_key_pem.empty()) {
         throw ToolError(ExitCode::Data, "HRT_IDENTITY", "cannot encode the device identity");
     }
+    identity.pq = generate_hrt_pq_identity();
     return identity;
 }
 
@@ -815,6 +961,11 @@ nlohmann::json HrtClient::request(const std::string &method, const std::string &
                          {"device_certificate", impl_->options.client_cert_pem},
                          {"device_signature",
                           hrt_sign_request(impl_->options.client_key_pem, canonical)}};
+    if (!impl_->options.client_pq_key_pem.empty()) {
+        frame["device_pq_signature"] = hrt_pq_sign(
+            impl_->options.client_pq_key_pem,
+            hrt_request_pq_signing_string(canonical));
+    }
     const nlohmann::json response = call(frame);
     if (response.contains("error") && response.at("error").is_object()) {
         const nlohmann::json &error = response.at("error");

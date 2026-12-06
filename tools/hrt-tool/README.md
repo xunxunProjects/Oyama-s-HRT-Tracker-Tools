@@ -77,16 +77,22 @@ Exit codes: `0` OK, `1` INTERNAL, `2` USAGE, `3` VAULT, `4` NETWORK,
 
 ## Build
 
-Dependencies: C11, C++17, CMake >= 3.16, OpenSSL >= 3.0, libcurl,
+Dependencies: C11, C++17, CMake >= 3.16, OpenSSL >= 3.5, libcurl,
 nlohmann/json, a Rust toolchain (stable), and Go 1.23+ for the F2F
-c-archive. OpenSSL 3 is required for `EVP_MAC`, `OSSL_PARAM`, and the
-HKDF controls.
+c-archive. OpenSSL 3.5 is required for `EVP_MAC`, `OSSL_PARAM`, the HKDF
+controls, and the ML-DSA-65 post-quantum device identity. A dynamically
+linked `hrt-tool` therefore needs an OpenSSL 3.5+ runtime; older OpenSSL
+fails with `PQ_UNSUPPORTED` rather than silently using a P-256-only
+identity.
 
 Debian/Ubuntu:
 
 ```sh
 sudo apt-get install -y cmake pkg-config libssl-dev libcurl4-openssl-dev nlohmann-json3-dev
 ```
+
+Ubuntu 26.04 and newer ship OpenSSL 3.5. On an older release, build or
+install OpenSSL 3.5+ first; the distribution's `libssl-dev` is too old.
 
 Build and test from the repository root:
 
@@ -160,7 +166,7 @@ command-line arguments are never used for secrets.
 | `link list\|show\|rename\|remove` | Manage links; `show` redacts secrets. |
 | `status [all]` | Current/expected concentrations and recent labs. |
 | `proxy tor\|i2p\|off\|status\|test` | Manage or test the SOCKS proxy. |
-| `doctor` | Check vault, proxy, server policy, trust pins, versions. |
+| `doctor` | Check vault, proxy, server policy, trust pins, versions, and ML-DSA-65 availability. |
 | `completion bash\|zsh\|fish` | Print a static completion script. |
 | `help [exit-codes]` | Command help or the exit-code table. |
 | `f2f ...` | F2F keygen/login/register/status/keyring/encrypt/decrypt. |
@@ -292,16 +298,24 @@ which derives the cloud-data key and never leaves the machine. The request
 expires after five minutes; a denied or expired request starts the same
 hardcoded 60-second login pause as a wrong password.
 
-The first `hrt://` login generates a random device key pair and self-signed
-certificate in the encrypted vault. Every later raw request is signed with
-that key and carries the certificate; the server verifies the signature
-before forwarding it, and the web app binds the issued token to the
-certificate fingerprint. The TLS handshake itself does not use a client
-certificate. `logout` revokes the token but keeps this per-install identity,
-so the next approval reuses the same device instead of consuming a new
-device slot; revoke the device itself under **Account → Security** when it
-should stop working. Use `--device-name NAME` to choose the label shown in
-the web approval page.
+The first `hrt://` login generates a hybrid device identity in the encrypted
+vault: a random P-256 key pair with a self-signed certificate, plus an
+ML-DSA-65 post-quantum key pair. Pairing sends the certificate, the ML-DSA-65
+public key, and a proof made with the ML-DSA-65 private key. Every later raw
+request carries both signatures: the existing ECDSA-SHA256 signature and an
+ML-DSA-65 signature over the same canonical request. The raw server verifies
+the certificate signature first, looks up the device, and then verifies the
+PQ signature when the stored device is hybrid. A hybrid device that omits or
+fails the PQ signature is rejected; there is no silent downgrade. Old P-256
+devices and old raw servers still work: old servers ignore the extra fields,
+and an old P-256-only vault is upgraded on its next approved `hrt://` login
+without changing the certificate fingerprint. The TLS handshake itself does
+not use a client certificate, and the TLS key exchange is still classical.
+`logout` revokes the token but keeps this per-install identity, so the next
+approval reuses the same device instead of consuming a new device slot;
+revoke the device itself under **Account → Security** when it should stop
+working. Use `--device-name NAME` to choose the label shown in the web
+approval page.
 
 `--require-hrt` refuses to fall back to HTTPS during login. Without it, an
 HTTPS server still uses the legacy password flow and prints a warning that

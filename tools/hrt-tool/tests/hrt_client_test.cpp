@@ -2,6 +2,7 @@
 #include "hrt_client.h"
 #include "test_framework.h"
 
+#include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
@@ -28,6 +29,32 @@ bool all_hex(const std::string &value) {
         }
     }
     return true;
+}
+
+bool verify_pq_signature(const std::string &public_key_base64,
+                         const std::string &message,
+                         const std::string &signature_base64) {
+    const std::string raw_public_key = base64_decode(public_key_base64);
+    const std::string signature = base64_decode(signature_base64);
+    EVP_PKEY *public_key = EVP_PKEY_new_raw_public_key_ex(
+        nullptr, "ML-DSA-65", nullptr,
+        reinterpret_cast<const unsigned char *>(raw_public_key.data()),
+        raw_public_key.size());
+    EVP_PKEY_CTX *context =
+        public_key != nullptr ? EVP_PKEY_CTX_new_from_pkey(nullptr, public_key, nullptr)
+                              : nullptr;
+    bool valid = false;
+    if (context != nullptr && EVP_PKEY_verify_message_init(context, nullptr, nullptr) == 1) {
+        valid = EVP_PKEY_verify(
+                    context,
+                    reinterpret_cast<const unsigned char *>(signature.data()),
+                    signature.size(),
+                    reinterpret_cast<const unsigned char *>(message.data()),
+                    message.size()) == 1;
+    }
+    EVP_PKEY_CTX_free(context);
+    EVP_PKEY_free(public_key);
+    return valid;
 }
 
 } // namespace
@@ -84,6 +111,49 @@ int main() {
         CHECK_THROWS(generate_hrt_device_identity(std::string(65, 'a')), ToolError);
         CHECK_THROWS(generate_hrt_device_identity(""), ToolError);
         CHECK_THROWS(generate_hrt_device_identity("bad\nname"), ToolError);
+    }
+
+    {
+        CHECK(hrt_pq_available());
+        const HrtDeviceIdentity identity =
+            generate_hrt_device_identity("hrt-pq-test");
+        CHECK(!identity.pq.private_key_pem.empty());
+        CHECK_EQ(identity.pq.public_key_base64.size(), static_cast<size_t>(2604));
+        CHECK_EQ(identity.pq.fingerprint.size(), static_cast<size_t>(64));
+        CHECK(all_hex(identity.pq.fingerprint));
+
+        const std::string raw_public_key = base64_decode(identity.pq.public_key_base64);
+        CHECK_EQ(raw_public_key.size(), static_cast<size_t>(1952));
+        CHECK_EQ(identity.pq.fingerprint, sha256_hex(raw_public_key));
+
+        const std::string message = "hrt-request-pq-v1\nPOST\n/x\n";
+        const std::string signature =
+            hrt_pq_sign(identity.pq.private_key_pem, message);
+        CHECK_EQ(base64_decode(signature).size(), static_cast<size_t>(3309));
+        CHECK(verify_pq_signature(identity.pq.public_key_base64, message, signature));
+        CHECK(!verify_pq_signature(identity.pq.public_key_base64, message + "x",
+                                   signature));
+
+        const HrtPqIdentity second = generate_hrt_pq_identity();
+        CHECK(second.fingerprint != identity.pq.fingerprint);
+        CHECK(!second.private_key_pem.empty());
+        CHECK_THROWS(hrt_pq_sign("not a private key", message), ToolError);
+    }
+
+    {
+        const HrtDeviceIdentity identity =
+            generate_hrt_device_identity("hrt-pq-transcript-test");
+        const std::string code = generate_hrt_code();
+        const std::string expected =
+            "hrt-pair-pq-v1\n" + identity.fingerprint + "\n" +
+            sha256_hex(base64_decode(identity.pq.public_key_base64)) + "\n" +
+            "alice\n" + sha256_hex(code);
+        CHECK_EQ(hrt_pairing_pq_signing_string(
+                     identity.fingerprint, identity.pq.public_key_base64,
+                     " Alice ", sha256_hex(code)),
+                 expected);
+        CHECK_EQ(hrt_request_pq_signing_string("hrt-request-v1\nGET\n/x\n"),
+                 std::string("hrt-request-pq-v1\nhrt-request-v1\nGET\n/x\n"));
     }
 
     {

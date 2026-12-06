@@ -54,6 +54,7 @@ struct HttpOptions {
     /* Device identity for the hrt:// raw transport. Empty for HTTPS. */
     std::string hrt_device_cert_pem;
     std::string hrt_device_key_pem;
+    std::string hrt_device_pq_key_pem;
     bool debug = false;
     bool trace = false;
     long timeout_s = 30;

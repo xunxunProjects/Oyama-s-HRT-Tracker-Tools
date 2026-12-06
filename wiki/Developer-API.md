@@ -78,9 +78,11 @@ The optional `hrt://` listener is a separate TLS 1.3 service
 prefixes followed by JSON frames capped at 24 MiB, and exposes only
 `pair.start`, `pair.poll`, `ping`, and an allowlisted `/api/tool/v1/*`
 surface. Every request is signed by the per-install device key and carries
-the device certificate; the server verifies the signature and binds the
-issued token to the certificate fingerprint. The TLS handshake itself does
-not use client certificates.
+the device certificate; hybrid devices also send an ML-DSA-65 signature.
+The server verifies the P-256 signature, checks the registered device, and
+verifies the PQ signature when the device is hybrid. It binds the issued
+token to the certificate fingerprint. The TLS handshake itself does not use
+client certificates, and its key exchange remains classical.
 
 `hrt://` is **not available** on HTTP-only edge platforms (Cloudflare
 Workers, Vercel/Netlify/Deno edge, Lambda@Edge, Fastly Compute). Those

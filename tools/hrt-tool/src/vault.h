@@ -21,6 +21,9 @@ struct LinkData {
     std::string device_key_pem;
     std::string device_cert_pem;
     std::string device_fingerprint;
+    std::string device_pq_key_pem;
+    std::string device_pq_public_key;
+    std::string device_pq_fingerprint;
     int64_t last_login_failed_at = 0;
 };
 
@@ -47,6 +50,9 @@ struct VaultData {
     std::string device_key_pem;
     std::string device_cert_pem;
     std::string device_fingerprint;
+    std::string device_pq_key_pem;
+    std::string device_pq_public_key;
+    std::string device_pq_fingerprint;
     bool opsec_ack = false;
     /* Milliseconds since the epoch; 0 means no recent failed login. */
     int64_t last_login_failed_at = 0;

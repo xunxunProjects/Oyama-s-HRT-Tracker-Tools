@@ -31,8 +31,10 @@ hrt-tool config path
 ```
 
 `doctor` checks the vault, its permissions, the config directory, proxy and
-server policy, trust pins, payload version, and component versions. It does not
-print secrets.
+server policy, trust pins, payload version, component versions, and whether the
+runtime OpenSSL provides ML-DSA-65. A failed `post-quantum` check means the
+binary is running against an OpenSSL older than 3.5; install a 3.5+ runtime
+before `hrt://` login. It does not print secrets.
 
 ## Common errors
 

@@ -22,7 +22,7 @@ option(HRT_TOOL_ENABLE_WARNINGS "Enable compiler warnings" ON)
 option(HRT_TOOL_ENABLE_WERROR "Treat compiler warnings as errors" OFF)
 option(HRT_TOOL_ENABLE_SANITIZERS "Enable AddressSanitizer and UBSan" OFF)
 
-find_package(OpenSSL REQUIRED)
+find_package(OpenSSL 3.5 REQUIRED)
 find_package(CURL REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(Threads REQUIRED)

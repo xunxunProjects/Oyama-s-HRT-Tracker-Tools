@@ -2,6 +2,7 @@
 
 #include "error.h"
 #include "f2f_bridge.h"
+#include "hrt_client.h"
 #include "http.h"
 #include "paths.h"
 #include "session.h"
@@ -117,6 +118,10 @@ int command_doctor(const ParsedArgs &parsed, std::istream &in, std::ostream &out
     add_check(checks, "core", true, hrtcore_version());
     add_check(checks, "printer", true, hrtprint_version());
     add_check(checks, "f2f", true, f2f_version());
+    const bool pq_available = hrt_pq_available();
+    add_check(checks, "post-quantum", pq_available,
+              pq_available ? "ML-DSA-65"
+                           : "OpenSSL 3.5+ with ML-DSA-65 is required");
     if (env_proxy_present()) {
         add_check(checks, "environment proxy", false,
                   "set but ignored by hrt-tool", true);

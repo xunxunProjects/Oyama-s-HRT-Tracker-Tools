@@ -92,9 +92,10 @@ See [Using hrt-tool](Using-hrt-tool#logging-in) for both flows.
 
 ## Privacy invariants
 
-- No device fingerprinting and no global ban list. The `hrt://` device key is
-  a random per-install key pair, not a fingerprint of the hardware, and the
-  account owner can revoke it under **Account → Security → hrt-tool sign-in**.
+- No device fingerprinting and no global ban list. The `hrt://` device identity
+  is a random per-install P-256 key plus an ML-DSA-65 key, not a fingerprint of
+  the hardware, and the account owner can revoke it under
+  **Account → Security → hrt-tool sign-in**.
 - The raw `hrt/1` server is opt-in; HTTPS remains the default.
 - No shell execution: the tools do not call `system`, `popen`, `exec`, or
   `dlopen`.

@@ -46,7 +46,7 @@ Global flags may go before or after the command.
 | `link list\|show\|rename\|remove` | Manage links. |
 | `proxy tor\|i2p\|off\|status\|test` | SOCKS5 proxy shortcuts. |
 | `config get\|set\|unset\|path` | Server, proxy, active link, language, welcome, humor, mode. |
-| `doctor [--json]` | Vault, proxy, server policy, trust pins, versions. |
+| `doctor [--json]` | Vault, proxy, server policy, trust pins, versions, ML-DSA-65 availability. |
 | `logs show --log-file FILE` | Decrypt an encrypted log file. |
 | `completion bash\|zsh\|fish` | Static completion script. |
 | `f2f ...` | F2F keyring commands; see [F2F Keyrings](F2F-Keyrings). |
@@ -128,12 +128,14 @@ leaves the machine:
    key.
 
 A code expires after five minutes. A denied or expired code triggers the same
-60-second pause. The first `hrt://` login creates a device key and a
-self-signed certificate in the vault; every raw request is signed with it, and
-the session is bound to that certificate. Revoke a device under
-**Account → Security → hrt-tool sign-in**. `--device-name NAME` sets its label
-(1 to 64 printable characters). `--require-hrt` refuses to fall back to the
-HTTPS password flow.
+60-second pause. The first `hrt://` login creates a hybrid device identity in
+the vault: a P-256 key with a self-signed certificate, plus an ML-DSA-65
+post-quantum key. Every raw request carries both signatures, and the session
+is bound to the certificate. A hybrid device that loses its PQ signature is
+rejected rather than downgraded; old servers and old P-256 devices still work.
+Revoke a device under **Account → Security → hrt-tool sign-in**.
+`--device-name NAME` sets its label (1 to 64 printable characters).
+`--require-hrt` refuses to fall back to the HTTPS password flow.
 
 The vault keeps the token, user id, device pass, and, by default, the derived
 cloud key. To keep the key out of the vault, pass `--no-cache-cloud-key` to

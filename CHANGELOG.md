@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Security
+
+- `hrt-tool` now uses a hybrid device identity for the raw `hrt/1` transport:
+  the existing P-256 certificate/signature plus an ML-DSA-65 key pair and
+  per-request signature. Pairing sends the ML-DSA-65 public key and a proof;
+  a registered hybrid device must present both signatures. The server rejects
+  a missing or invalid PQ signature instead of downgrading to P-256.
+- Existing P-256-only vaults are upgraded in place on the next approved
+  `hrt://` login without changing the certificate fingerprint. Old raw
+  servers ignore the extra fields and keep the device on P-256. Private keys
+  remain only in the encrypted vault.
+- `hrt-tool` now requires OpenSSL 3.5 or newer for ML-DSA-65. A dynamically
+  linked binary needs an OpenSSL 3.5+ runtime; an unsupported runtime fails
+  with `PQ_UNSUPPORTED`. `hrt-tool doctor` reports ML-DSA-65 availability as
+  a `post-quantum` check. This is application-layer post-quantum
+  authentication only: TLS key exchange, TLS certificates, and passkeys
+  remain classical.
+
 ### Terminal output
 
 - Terminal capability layer: real terminals are detected per stream (stdout
