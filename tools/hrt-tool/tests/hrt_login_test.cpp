@@ -180,6 +180,10 @@ int main() {
                 const nlohmann::json body = nlohmann::json::parse(start_body);
                 CHECK_EQ(body.value("username", std::string{}), std::string("alice"));
                 CHECK_EQ(body.value("code_hash", std::string{}), sha256_hex(code));
+                CHECK_EQ(body.value("device_pq_public_key", std::string{}).size(),
+                         static_cast<size_t>(2604));
+                CHECK_EQ(body.value("device_pq_proof", std::string{}).size(),
+                         static_cast<size_t>(4412));
                 CHECK(body.dump().find(code) == std::string::npos);
             }
 
@@ -192,6 +196,11 @@ int main() {
             CHECK(!session.data.device_key_pem.empty());
             CHECK(!session.data.device_cert_pem.empty());
             CHECK_EQ(session.data.device_fingerprint.size(), static_cast<size_t>(64));
+            CHECK(!session.data.device_pq_key_pem.empty());
+            CHECK_EQ(session.data.device_pq_public_key.size(), static_cast<size_t>(2604));
+            CHECK_EQ(session.data.device_pq_fingerprint.size(), static_cast<size_t>(64));
+            CHECK_EQ(session.data.device_pq_fingerprint,
+                     sha256_hex(base64_decode(session.data.device_pq_public_key)));
             CHECK_EQ(session.data.cloud_key.size(), static_cast<size_t>(64));
             CHECK(session.data.last_login_failed_at == 0);
 
@@ -225,10 +234,89 @@ int main() {
             CHECK(!cleared.data.device_key_pem.empty());
             CHECK(!cleared.data.device_cert_pem.empty());
             CHECK_EQ(cleared.data.device_fingerprint.size(), static_cast<size_t>(64));
+            CHECK(!cleared.data.device_pq_key_pem.empty());
+            CHECK_EQ(cleared.data.device_pq_public_key.size(), static_cast<size_t>(2604));
+            CHECK_EQ(cleared.data.device_pq_fingerprint.size(), static_cast<size_t>(64));
 
             const RunResult after = run(whoami_args);
             CHECK_EQ(after.code, static_cast<int>(ExitCode::Auth));
             CHECK(after.err.find("NOT_LOGGED_IN") != std::string::npos);
+        }
+    }
+
+    {
+        std::mutex mutex;
+        std::string start_body;
+        HrtTlsStubServer server(
+            [&](const nlohmann::json &frame) {
+                if (frame.value("op", std::string{}) == "pair.start") {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    start_body =
+                        base64_decode(frame.value("body_base64", std::string{}));
+                    return HrtStubResponse{
+                        200,
+                        {{"request_id", std::string(32, 'a')},
+                         {"poll_secret", std::string(64, 'b')},
+                         {"expires_at", 4600000000LL},
+                         {"verification_url", "https://example.test/settings"}}};
+                }
+                return HrtStubResponse{
+                    200,
+                    {{"status", "approved"},
+                     {"token", "header.payload.signature"},
+                     {"user", {{"id", "user-1"}, {"username", "alice"}}},
+                     {"device",
+                      {{"fingerprint", std::string(64, 'c')}, {"name", "hrt-tool"}}}}};
+            },
+            "login-upgrade-stub");
+        CHECK(server.ok());
+        if (server.ok()) {
+            TempDir temp;
+            const Paths paths = resolve_paths(temp.path().string());
+            VaultSession created = Vault::create(paths.vault_file, kVaultPassword);
+            const HrtDeviceIdentity legacy =
+                generate_hrt_device_identity("legacy-device");
+            created.data.device_key_pem = legacy.private_key_pem;
+            created.data.device_cert_pem = legacy.certificate_pem;
+            created.data.device_fingerprint = legacy.fingerprint;
+            created.data.server = server.url();
+            Vault::save(paths.vault_file, created.data, kVaultPassword);
+
+            const std::filesystem::path vault_password = temp.path() / "vault.pw";
+            const std::filesystem::path account_password = temp.path() / "account.pw";
+            write_private_file(vault_password, kVaultPassword);
+            write_private_file(account_password, kAccountPassword);
+            std::vector<std::string> args{
+                "--config-dir", temp.path().string(),
+                "--vault-password-file", vault_password.string(),
+                "--account-password-file", account_password.string(),
+                "--server", server.url(),
+                "--trust-server",
+                "login", "--username", "alice",
+            };
+            const RunResult login = run(args);
+            CHECK_EQ(login.code, 0);
+
+            const VaultSession upgraded =
+                Vault::unlock(paths.vault_file, kVaultPassword);
+            CHECK_EQ(upgraded.data.device_fingerprint, legacy.fingerprint);
+            CHECK_EQ(upgraded.data.device_cert_pem, legacy.certificate_pem);
+            CHECK(!upgraded.data.device_pq_key_pem.empty());
+            CHECK_EQ(upgraded.data.device_pq_public_key.size(),
+                     static_cast<size_t>(2604));
+            CHECK_EQ(upgraded.data.device_pq_fingerprint,
+                     sha256_hex(base64_decode(upgraded.data.device_pq_public_key)));
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                CHECK(!start_body.empty());
+                const nlohmann::json body = nlohmann::json::parse(start_body);
+                CHECK_EQ(body.value("device_certificate", std::string{}),
+                         legacy.certificate_pem);
+                CHECK_EQ(body.value("device_pq_public_key", std::string{}),
+                         upgraded.data.device_pq_public_key);
+                CHECK_EQ(body.value("device_pq_proof", std::string{}).size(),
+                         static_cast<size_t>(4412));
+            }
         }
     }
 

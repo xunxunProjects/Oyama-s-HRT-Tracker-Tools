@@ -103,7 +103,7 @@ std::string optional_device_label(const nlohmann::json &value) {
 
 HrtPairRequest start_hrt_pairing(HrtClient &client, const std::string &username,
                                  const std::string &device_name,
-                                 const std::string &device_certificate_pem,
+                                 const HrtDeviceIdentity &identity,
                                  const std::string &code,
                                  const std::string &client_version) {
     const std::string account = checked_label(username, "username");
@@ -112,19 +112,35 @@ HrtPairRequest start_hrt_pairing(HrtClient &client, const std::string &username,
         throw ToolError(ExitCode::Usage, "PAIR_INPUT",
                         "the verification code must be 128 lowercase hex characters");
     }
-    if (device_certificate_pem.empty() || device_certificate_pem.size() > 32 * 1024 ||
-        device_certificate_pem.find("-----BEGIN CERTIFICATE-----") == std::string::npos) {
+    if (identity.certificate_pem.empty() || identity.certificate_pem.size() > 32 * 1024 ||
+        identity.certificate_pem.find("-----BEGIN CERTIFICATE-----") == std::string::npos) {
         throw ToolError(ExitCode::Usage, "PAIR_INPUT",
                         "the device certificate is missing or invalid");
     }
     if (client_version.size() > 64 || has_control_character(client_version)) {
         throw ToolError(ExitCode::Usage, "PAIR_INPUT", "invalid client version");
     }
+    if (identity.pq.private_key_pem.empty() ||
+        base64_decode(identity.pq.public_key_base64).size() != 1952) {
+        throw ToolError(ExitCode::Usage, "PQ_INPUT",
+                        "the device has no valid ML-DSA-65 identity");
+    }
+
+    const std::string code_hash = sha256_hex(code);
+    const std::string transcript = hrt_pairing_pq_signing_string(
+        identity.fingerprint, identity.pq.public_key_base64, account, code_hash);
+    const std::string proof = hrt_pq_sign(identity.pq.private_key_pem, transcript);
+    if (base64_decode(proof).size() != 3309) {
+        throw ToolError(ExitCode::Data, "PQ_SIGNATURE",
+                        "the device produced an invalid ML-DSA-65 proof");
+    }
 
     nlohmann::json body{{"username", account},
                         {"device_name", device},
-                        {"device_certificate", device_certificate_pem},
-                        {"code_hash", sha256_hex(code)}};
+                        {"device_certificate", identity.certificate_pem},
+                        {"code_hash", code_hash},
+                        {"device_pq_public_key", identity.pq.public_key_base64},
+                        {"device_pq_proof", proof}};
     if (!client_version.empty()) {
         body["client_version"] = client_version;
     }

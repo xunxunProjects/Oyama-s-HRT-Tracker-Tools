@@ -39,16 +39,20 @@ F2F/GPG service (separate advanced component)
   start; the CLI pins its SPKI SHA-256 on first contact. No public CA is
   required for the raw transport, but pinning is mandatory.
 - Device proof of possession: not required for `pair.start` / `pair.poll`;
-  required for every `request` frame. The CLI generates a random P-256 key
-  pair and a self-signed certificate on first pairing, sends the certificate
-  in the `pair.start` body, and stores the private key and certificate in
-  the encrypted vault. Each `request` frame carries the certificate and an
-  ECDSA-SHA256 signature over a canonical method/path/body-hash/header
-  string. The raw server verifies the signature, computes the certificate's
-  SHA-256 DER fingerprint, and asks the web app whether that fingerprint is
-  an active device. The TLS handshake itself does not request a client
+  required for every `request` frame. The CLI generates a hybrid identity on
+  first pairing: a random P-256 key pair with a self-signed certificate, and
+  an ML-DSA-65 key pair. It sends the certificate, the ML-DSA-65 public key,
+  and an ML-DSA-65 pairing proof in the `pair.start` body, and stores all
+  private keys in the encrypted vault. Each `request` frame carries the
+  certificate, an ECDSA-SHA256 signature, and (for hybrid devices) an
+  ML-DSA-65 signature over a canonical method/path/body-hash/header string.
+  The raw server verifies the P-256 signature, computes the certificate's
+  SHA-256 DER fingerprint, asks the web app whether that fingerprint is an
+  active device, and verifies the ML-DSA-65 signature when the registered
+  device is hybrid. The TLS handshake itself does not request a client
   certificate, so certificate-chain validation stays enabled. No device CA
-  is needed.
+  is needed. This is application-layer hybrid authentication; the TLS key
+  exchange remains classical.
 - The server certificate lives in the persistent volume with the private
   key mode 0600. There is no server-side device CA; revocation is a web-app
   state change and is enforced by the authorize call.
@@ -80,11 +84,12 @@ Common envelope:
   "headers": {"authorization": "Bearer ...", "accept": "application/json"},
   "body_base64": "",
   "device_certificate": "-----BEGIN CERTIFICATE-----\n...",
-  "device_signature": "<base64 ECDSA-SHA256 DER>" }
+  "device_signature": "<base64 ECDSA-SHA256 DER>",
+  "device_pq_signature": "<base64 ML-DSA-65>" }
 ```
 
-The signature covers this canonical UTF-8 string, with lowercase header
-names and empty strings for absent headers:
+The P-256 signature covers this canonical UTF-8 string, with lowercase
+header names and empty strings for absent headers:
 
 ```
 hrt-request-v1\nMETHOD\nPATH\nsha256_hex(body)\nAUTHORIZATION\nIF_MATCH
@@ -94,6 +99,14 @@ There is no trailing newline. The device certificate is a self-signed P-256
 certificate; its key signs the canonical bytes. The server rejects a missing
 signature with `CERT_REQUIRED` and a bad signature with `CERT_INVALID`.
 `pair.start` and `pair.poll` do not require either field.
+
+A hybrid device also sends `device_pq_signature`, an ML-DSA-65 signature over
+`"hrt-request-pq-v1\n" + canonical` (the same canonical string above). A
+device registered as `p256+ml-dsa-65` must send it; a missing or bad value is
+`PQ_SIGNATURE_REQUIRED` or `PQ_SIGNATURE_INVALID`, never a silent downgrade.
+A P-256-only device omits the field and continues to work. The raw server's
+`device/authorize` lookup returns the registered auth scheme and ML-DSA-65
+public key so it can verify the second signature.
 
 Response:
 
@@ -109,14 +122,15 @@ Errors that are not an HTTP response:
 ```
 
 Stable error codes: `BAD_FRAME`, `FRAME_TOO_LARGE`, `UNKNOWN_OP`,
-`NOT_AUTHORIZED`, `CERT_REQUIRED`, `CERT_INVALID`, `PATH_NOT_ALLOWED`,
-`SERVICE_UNAVAILABLE`, `RATE_LIMITED`, `PAIRING_HELD`.
+`NOT_AUTHORIZED`, `CERT_REQUIRED`, `CERT_INVALID`, `PQ_SIGNATURE_REQUIRED`,
+`PQ_SIGNATURE_INVALID`, `PATH_NOT_ALLOWED`, `SERVICE_UNAVAILABLE`,
+`RATE_LIMITED`, `PAIRING_HELD`.
 
 ## 4. Operations
 
-| op | device signature | purpose |
+| op | device signatures | purpose |
 | --- | --- | --- |
-| `pair.start` | no | begin a device pairing request; sends username, code SHA-256, self-signed device certificate, device name, client version |
+| `pair.start` | no | begin a device pairing request; sends username, code SHA-256, self-signed device certificate, ML-DSA-65 public key and proof, device name, client version |
 | `pair.poll` | no | poll with request id + poll secret; returns pending / approved / denied / expired (a held request stays indistinguishable from pending) |
 | `pair.deny` | web only | web-side denial (not a raw op) |
 | `request` | yes | forward an allowlisted HTTP request to the web app |
@@ -137,7 +151,7 @@ Any other path returns `PATH_NOT_ALLOWED` and is audited without the body.
 
 ```
 CLI                         raw server                    web app / web user
- |-- pair.start (code hash, pubkey) ->|                          |
+ |-- pair.start (code hash, P-256 + PQ) ->|                     |
  |                                   |-- POST /hrt/pair/start -->|
  |                                   |   (service token, IP)     |
  |<-- request id, poll secret, url --|                          |
@@ -169,6 +183,12 @@ Rules:
   password.
 - The poll secret is independent of the code and is not displayed. It is
   stored as a hash, like the code.
+- The hybrid `pair.start` body includes `device_pq_public_key` (base64 of
+  the 1952-byte ML-DSA-65 public key) and `device_pq_proof` (base64 of the
+  3309-byte ML-DSA-65 signature). The proof transcript is exactly
+  `hrt-pair-pq-v1\n<certificate SHA-256 hex>\n<PQ public-key SHA-256 hex>\n<trimmed lowercased username>\n<lowercased code hash>`
+  with no trailing newline. The raw server verifies it before forwarding
+  and marks the request as PQ-verified for the web service.
 - The token is returned only after the code hash matches and the web
   approval exists. It is bound to the account, origin, and device
   certificate fingerprint.
@@ -183,27 +203,37 @@ Rules:
 - Raw server certificate: generated at first enable; pin displayed to the
   operator; rotation requires re-trust (`--trust-server`) like HTTPS.
 - Device identity: the CLI generates a random P-256 key pair and self-signed
-  certificate on first pairing. It uploads the certificate in `pair.start`
-  and sends it with each `request` frame; the private key stays in the
-  encrypted vault and signs those frames. The web app computes and stores
-  the SHA-256 DER fingerprint when it approves the request. No device CA or
+  certificate plus an ML-DSA-65 key pair on first pairing. It uploads the
+  certificate and PQ public key in `pair.start` and sends both signatures
+  with each `request` frame; all private keys stay in the encrypted vault.
+  The web app computes and stores the SHA-256 DER certificate fingerprint and
+  the PQ public-key fingerprint when it approves the request. No device CA or
   server-signed certificate is used.
-- Request authorization: the raw server verifies the frame signature with
-  the certificate's public key, computes the certificate's fingerprint, and
-  asks the web app (`/api/tool/v1/hrt/device/authorize`) whether that
+- Existing P-256-only devices are upgraded on their next approved pairing:
+  the CLI adds an ML-DSA-65 key without changing the certificate, and the
+  web app moves the device to `p256+ml-dsa-65`. A hybrid device cannot be
+  downgraded by omitting the PQ fields; the server rejects it. Old raw
+  servers ignore the extra fields and keep the device on P-256.
+- Request authorization: the raw server verifies the P-256 frame signature
+  with the certificate's public key, computes the certificate's fingerprint,
+  and asks the web app (`/api/tool/v1/hrt/device/authorize`) whether that
   fingerprint belongs to an active, non-revoked device for the account. The
   positive answer is cached briefly (default 10 seconds) and re-checked
-  after that. A missing signature is `CERT_REQUIRED`; a bad one is
-  `CERT_INVALID`.
+  after that. If the device is hybrid, the cached record includes its
+  ML-DSA-65 public key and the server verifies `device_pq_signature` too. A
+  missing P-256 signature is `CERT_REQUIRED`; a bad one is `CERT_INVALID`; a
+  missing or bad PQ signature on a hybrid device is
+  `PQ_SIGNATURE_REQUIRED` or `PQ_SIGNATURE_INVALID`.
 - Rotation: generate a new key pair/certificate, pair it again, and revoke
   the old device. The old certificate stops authorizing immediately after
   the web state changes and the cache expires.
 - Revocation: `revoked_at` in the web app is authoritative; a CRL is not
   needed. A revoked device gets `NOT_AUTHORIZED`, never a token.
-- Private keys: CLI device key generated with OpenSSL; stored only in the
-  encrypted vault; never uploaded; zeroized on logout if the user chooses
-  not to keep the device.
-- No hardware identifiers. The device key is random and per install.
+- Private keys: the P-256 and ML-DSA-65 device keys are generated with
+  OpenSSL; stored only in the encrypted vault; never uploaded; zeroized when
+  the vault is wiped or the identity is reset. `logout` keeps the identity so
+  the next approval reuses the device.
+- No hardware identifiers. The device keys are random and per install.
 
 ## 7. Web API (additive; existing auth untouched)
 
@@ -346,9 +376,10 @@ work and is not the recommended high-threat path.
 - `HRT_RAW_ENABLED=0` by default. Enabling requires the raw server, its
   server certificate/key, and a service token; the web capability and the
   raw server must agree. Device certificates are self-signed per device and
-  registered by SHA-256 fingerprint at pairing; each request frame is
-  signed with the device key. There is no device CA and no TLS client
-  certificate requirement.
+  registered by SHA-256 fingerprint at pairing; each request frame is signed
+  with the P-256 key and, for hybrid devices, the ML-DSA-65 key. There is no
+  device CA and no TLS client certificate requirement. Older servers ignore
+  the PQ fields and keep the device on P-256.
 - Docker runs the web app and raw server as separate processes on one
   volume; expose only the raw TLS port and the web port as intended.
 - `hrt://` is unavailable on Cloudflare Workers/Pages, Vercel Edge, Netlify

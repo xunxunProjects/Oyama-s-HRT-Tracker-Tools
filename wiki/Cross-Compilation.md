@@ -11,6 +11,8 @@ The release matrix is:
 
 A target is listed as available only after its binary is built, `hrt-tool
 version` reports the expected version, and the package checksums exist.
+Cross builds need OpenSSL 3.5 or newer with ML-DSA-65 enabled in the target
+sysroot; the current Windows and 32-bit sysroots satisfy this.
 
 ## Rust targets
 

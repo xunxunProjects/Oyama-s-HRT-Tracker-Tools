@@ -7,6 +7,15 @@
 #include <string>
 #include <vector>
 
+/* The post-quantum half of the hybrid device identity. The ML-DSA-65 private
+   key is stored only in the encrypted vault; the public key and fingerprint
+   travel during pairing. */
+struct HrtPqIdentity {
+    std::string private_key_pem;
+    std::string public_key_base64; /* base64 of the 1952 raw bytes */
+    std::string fingerprint;       /* lowercase SHA-256 hex of the raw public key */
+};
+
 /* A random, per-install device identity. The private key is stored only in
    the encrypted vault; the self-signed certificate is uploaded during
    pairing so the web app can register its SHA-256 DER fingerprint. */
@@ -14,9 +23,26 @@ struct HrtDeviceIdentity {
     std::string private_key_pem;
     std::string certificate_pem;
     std::string fingerprint; /* lowercase SHA-256 hex of the DER certificate */
+    HrtPqIdentity pq;
 };
 
 HrtDeviceIdentity generate_hrt_device_identity(const std::string &device_name);
+/* Generate only the ML-DSA-65 half, for upgrading a P-256-only vault
+   identity without changing its certificate fingerprint. */
+HrtPqIdentity generate_hrt_pq_identity();
+/* True when the linked OpenSSL provides the ML-DSA-65 signature algorithm. */
+bool hrt_pq_available();
+/* ML-DSA-65 signature, returned as canonical base64. */
+std::string hrt_pq_sign(const std::string &private_key_pem,
+                        const std::string &message);
+/* Exact bytes signed during pairing. The username is trimmed and
+   lowercased, and the code hash is lowercased, matching the server. */
+std::string hrt_pairing_pq_signing_string(
+    const std::string &certificate_fingerprint,
+    const std::string &pq_public_key_base64, const std::string &username,
+    const std::string &code_hash);
+/* Exact bytes signed by the PQ half of an authenticated request. */
+std::string hrt_request_pq_signing_string(const std::string &canonical);
 
 /* 64 random bytes printed as 128 lowercase hex characters. */
 std::string generate_hrt_code();
@@ -38,6 +64,7 @@ struct HrtClientOptions {
        request frames; the key signs them. Neither is used for TLS. */
     std::string client_cert_pem;
     std::string client_key_pem;
+    std::string client_pq_key_pem; /* optional ML-DSA-65 private key */
     std::string expected_spki;     /* empty only for the probe */
     long timeout_s = 30;
 };

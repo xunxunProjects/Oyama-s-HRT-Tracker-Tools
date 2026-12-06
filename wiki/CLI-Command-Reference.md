@@ -54,7 +54,7 @@ short command list; `hrt-tool help <command>` prints a usage line;
 | `config path` | Print the config directory and vault path. |
 | `proxy tor\|i2p\|off` | Set the built-in Tor or I2P SOCKS endpoint, or clear it. |
 | `proxy status\|test` | Show the configured proxy or test it. |
-| `doctor` | Check vault, permissions, proxy, server policy, trust pins, and versions. |
+| `doctor` | Check vault, permissions, proxy, server policy, trust pins, versions, and ML-DSA-65 availability. |
 | `version [--json]` | Print tool, core, printer, and F2F versions. |
 | `completion bash\|zsh\|fish` | Print a static completion script. |
 

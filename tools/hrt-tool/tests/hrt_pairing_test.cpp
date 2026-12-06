@@ -8,10 +8,39 @@
 #include <mutex>
 #include <string>
 
+#include <openssl/core_names.h>
+#include <openssl/evp.h>
+
 namespace {
 
 std::string hex_of(char c, size_t count) {
     return std::string(count, c);
+}
+
+bool verify_pq_signature(const std::string &public_key_base64,
+                         const std::string &message,
+                         const std::string &signature_base64) {
+    const std::string raw_public_key = base64_decode(public_key_base64);
+    const std::string signature = base64_decode(signature_base64);
+    EVP_PKEY *public_key = EVP_PKEY_new_raw_public_key_ex(
+        nullptr, "ML-DSA-65", nullptr,
+        reinterpret_cast<const unsigned char *>(raw_public_key.data()),
+        raw_public_key.size());
+    EVP_PKEY_CTX *context =
+        public_key != nullptr ? EVP_PKEY_CTX_new_from_pkey(nullptr, public_key, nullptr)
+                              : nullptr;
+    bool valid = false;
+    if (context != nullptr && EVP_PKEY_verify_message_init(context, nullptr, nullptr) == 1) {
+        valid = EVP_PKEY_verify(
+                    context,
+                    reinterpret_cast<const unsigned char *>(signature.data()),
+                    signature.size(),
+                    reinterpret_cast<const unsigned char *>(message.data()),
+                    message.size()) == 1;
+    }
+    EVP_PKEY_CTX_free(context);
+    EVP_PKEY_free(public_key);
+    return valid;
 }
 
 HrtPairRequest sample_request() {
@@ -67,8 +96,8 @@ int main() {
             HrtClient client(server.url(), probe_options);
             client.connect();
             const HrtPairRequest request =
-                start_hrt_pairing(client, "Alice", "test-device",
-                                  identity.certificate_pem, code, "9.9.9-test");
+                start_hrt_pairing(client, "Alice", "test-device", identity, code,
+                                  "9.9.9-test");
             client.close();
             CHECK_EQ(request.request_id, hex_of('c', 32));
             CHECK_EQ(request.poll_secret, hex_of('d', 64));
@@ -86,12 +115,23 @@ int main() {
             CHECK_EQ(body.value("device_certificate", std::string{}),
                      identity.certificate_pem);
             CHECK_EQ(body.value("code_hash", std::string{}), sha256_hex(code));
+            CHECK_EQ(body.value("device_pq_public_key", std::string{}),
+                     identity.pq.public_key_base64);
+            const std::string proof = body.value("device_pq_proof", std::string{});
+            CHECK_EQ(base64_decode(proof).size(), static_cast<size_t>(3309));
+            CHECK(verify_pq_signature(
+                identity.pq.public_key_base64,
+                hrt_pairing_pq_signing_string(identity.fingerprint,
+                                              identity.pq.public_key_base64, "Alice",
+                                              sha256_hex(code)),
+                proof));
             CHECK_EQ(body.value("client_version", std::string{}),
                      std::string("9.9.9-test"));
             CHECK(body.find("code") == body.end());
             CHECK_EQ(body.value("code", std::string{}), std::string{});
             const std::string dump = body.dump();
             CHECK(dump.find(code) == std::string::npos);
+            CHECK(dump.find(identity.pq.private_key_pem) == std::string::npos);
         }
     }
 
@@ -256,16 +296,25 @@ int main() {
             probe.close();
             HrtClient client(server.url(), options);
             client.connect();
-            CHECK_THROWS(start_hrt_pairing(client, "alice", "device", "cert", "nothex",
-                                           "1.0"),
+            const HrtDeviceIdentity identity =
+                generate_hrt_device_identity("pairing-validation-device");
+            CHECK_THROWS(start_hrt_pairing(client, "alice", "device", identity,
+                                           "nothex", "1.0"),
                          ToolError);
-            CHECK_THROWS(start_hrt_pairing(client, "alice", "device", "",
+            HrtDeviceIdentity missing_cert = identity;
+            missing_cert.certificate_pem.clear();
+            CHECK_THROWS(start_hrt_pairing(client, "alice", "device", missing_cert,
                                            generate_hrt_code(), "1.0"),
                          ToolError);
-            CHECK_THROWS(start_hrt_pairing(client, "", "device", "cert",
+            CHECK_THROWS(start_hrt_pairing(client, "", "device", identity,
                                            generate_hrt_code(), "1.0"),
                          ToolError);
-            CHECK_THROWS(start_hrt_pairing(client, "alice", "", "cert",
+            CHECK_THROWS(start_hrt_pairing(client, "alice", "", identity,
+                                           generate_hrt_code(), "1.0"),
+                         ToolError);
+            HrtDeviceIdentity missing_pq = identity;
+            missing_pq.pq = HrtPqIdentity{};
+            CHECK_THROWS(start_hrt_pairing(client, "alice", "device", missing_pq,
                                            generate_hrt_code(), "1.0"),
                          ToolError);
             client.close();

@@ -7,7 +7,7 @@
 | C compiler | C11 |
 | C++ compiler | C++17 |
 | CMake | 3.16 or newer |
-| OpenSSL | 3.0 or newer (`EVP_MAC`, HKDF controls) |
+| OpenSSL | 3.5 or newer (`EVP_MAC`, HKDF controls, ML-DSA-65) |
 | libcurl | any supported stable release |
 | nlohmann/json | header-only |
 | Rust | stable toolchain (printer) |
@@ -16,12 +16,21 @@
 
 `hrt-cold` needs only Go.
 
+The Linux release binaries are dynamically linked against OpenSSL. The host
+that runs them therefore needs OpenSSL 3.5 or newer, including the default
+provider's ML-DSA-65 implementation. With an older runtime, the first
+`hrt://` login fails with `PQ_UNSUPPORTED` instead of creating a weaker
+P-256-only identity.
+
 ### Debian / Ubuntu
 
 ```sh
 sudo apt-get install -y cmake pkg-config libssl-dev libcurl4-openssl-dev \
   nlohmann-json3-dev build-essential
 ```
+
+Ubuntu 26.04 and newer package OpenSSL 3.5. Older releases need a locally
+built or backported OpenSSL 3.5+; their `libssl-dev` is too old.
 
 ### Gentoo
 

@@ -39,9 +39,12 @@ int main() {
     LinkData secret = d.links[""];
     secret.token = "tok-b";
     secret.device_key_pem = "PRIVATE-KEY";
+    secret.device_pq_key_pem = "PQ-PRIVATE";
     const std::string summary = link_summary("base", secret);
     CHECK(summary.find("tok-b") == std::string::npos);
     CHECK(summary.find("PRIVATE-KEY") == std::string::npos);
+    CHECK(summary.find("PQ-PRIVATE") == std::string::npos);
     CHECK(summary.find("token: set") != std::string::npos);
+    CHECK(summary.find("device PQ key: present") != std::string::npos);
     return test_result();
 }

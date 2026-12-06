@@ -31,6 +31,7 @@ int main() {
     parsed.command = "doctor";
     CHECK_EQ(command_doctor(parsed, in, out, err, &context), 0);
     CHECK(out.str().find("PASS") != std::string::npos);
+    CHECK(out.str().find("post-quantum: PASS") != std::string::npos);
     CHECK(out.str().find("SECRET-TOKEN") == std::string::npos);
     CHECK(out.str().find("correct horse") == std::string::npos);
     std::filesystem::remove_all(dir);

@@ -201,6 +201,9 @@ nlohmann::json link_to_json(const LinkData &link) {
         {"device_key_pem", link.device_key_pem},
         {"device_cert_pem", link.device_cert_pem},
         {"device_fingerprint", link.device_fingerprint},
+        {"device_pq_key_pem", link.device_pq_key_pem},
+        {"device_pq_public_key", link.device_pq_public_key},
+        {"device_pq_fingerprint", link.device_pq_fingerprint},
         {"last_login_failed_at", link.last_login_failed_at},
     };
 }
@@ -221,6 +224,11 @@ LinkData link_from_json(const nlohmann::json &value) {
     link.device_key_pem = value.value("device_key_pem", std::string{});
     link.device_cert_pem = value.value("device_cert_pem", std::string{});
     link.device_fingerprint = value.value("device_fingerprint", std::string{});
+    link.device_pq_key_pem = value.value("device_pq_key_pem", std::string{});
+    link.device_pq_public_key =
+        value.value("device_pq_public_key", std::string{});
+    link.device_pq_fingerprint =
+        value.value("device_pq_fingerprint", std::string{});
     link.last_login_failed_at =
         value.value("last_login_failed_at", static_cast<int64_t>(0));
     return link;
@@ -238,6 +246,9 @@ void copy_link_to_view(const LinkData &link, VaultData &data) {
     data.device_key_pem = link.device_key_pem;
     data.device_cert_pem = link.device_cert_pem;
     data.device_fingerprint = link.device_fingerprint;
+    data.device_pq_key_pem = link.device_pq_key_pem;
+    data.device_pq_public_key = link.device_pq_public_key;
+    data.device_pq_fingerprint = link.device_pq_fingerprint;
     data.last_login_failed_at = link.last_login_failed_at;
 }
 
@@ -263,6 +274,9 @@ nlohmann::json to_json(const VaultData &data) {
     active.device_key_pem = view.device_key_pem;
     active.device_cert_pem = view.device_cert_pem;
     active.device_fingerprint = view.device_fingerprint;
+    active.device_pq_key_pem = view.device_pq_key_pem;
+    active.device_pq_public_key = view.device_pq_public_key;
+    active.device_pq_fingerprint = view.device_pq_fingerprint;
     active.last_login_failed_at = view.last_login_failed_at;
 
     nlohmann::json links = nlohmann::json::object();
@@ -288,6 +302,9 @@ nlohmann::json to_json(const VaultData &data) {
         {"device_key_pem", view.device_key_pem},
         {"device_cert_pem", view.device_cert_pem},
         {"device_fingerprint", view.device_fingerprint},
+        {"device_pq_key_pem", view.device_pq_key_pem},
+        {"device_pq_public_key", view.device_pq_public_key},
+        {"device_pq_fingerprint", view.device_pq_fingerprint},
         {"opsec_ack", view.opsec_ack},
         {"last_login_failed_at", view.last_login_failed_at},
         {"created_at", view.created_at},
@@ -329,6 +346,11 @@ VaultData from_json(const nlohmann::json &value) {
         base.device_key_pem = value.value("device_key_pem", std::string{});
         base.device_cert_pem = value.value("device_cert_pem", std::string{});
         base.device_fingerprint = value.value("device_fingerprint", std::string{});
+        base.device_pq_key_pem = value.value("device_pq_key_pem", std::string{});
+        base.device_pq_public_key =
+            value.value("device_pq_public_key", std::string{});
+        base.device_pq_fingerprint =
+            value.value("device_pq_fingerprint", std::string{});
         base.last_login_failed_at =
             value.value("last_login_failed_at", static_cast<int64_t>(0));
         data.links[""] = base;
@@ -527,6 +549,9 @@ void VaultSession::wipe() {
     wipe_string(data.device_key_pem);
     wipe_string(data.device_cert_pem);
     wipe_string(data.device_fingerprint);
+    wipe_string(data.device_pq_key_pem);
+    wipe_string(data.device_pq_public_key);
+    wipe_string(data.device_pq_fingerprint);
     for (auto &entry : data.links) {
         LinkData &link = entry.second;
         wipe_string(link.token);
@@ -537,6 +562,9 @@ void VaultSession::wipe() {
         wipe_string(link.device_key_pem);
         wipe_string(link.device_cert_pem);
         wipe_string(link.device_fingerprint);
+        wipe_string(link.device_pq_key_pem);
+        wipe_string(link.device_pq_public_key);
+        wipe_string(link.device_pq_fingerprint);
     }
     hrtcore_secure_zero(key.data(), key.size());
     hrtcore_secure_zero(log_key.data(), log_key.size());
